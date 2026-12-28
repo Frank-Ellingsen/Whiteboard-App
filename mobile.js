@@ -231,7 +231,7 @@
   function applyLoadedData(data, overrideName = true, fileName = '') {
     if (!data || typeof data !== 'object') return;
 
-    if (overrideName) {
+    if (overrideName || data.projectName) {
       state.projectName =
         data.projectName ||
         (fileName ? fileName.replace(/\.json$/i, '') : 'Mobile Project');
