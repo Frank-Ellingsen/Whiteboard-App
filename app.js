@@ -67,6 +67,14 @@ function parseDateInput(value, fallback = new Date()) {
   return new Date(year, month - 1, day);
 }
 
+// Calendar-day arithmetic. Adding multiples of 24h drifts by an hour across
+// daylight-saving changes, which moves the result to the wrong date.
+function addDays(date, days) {
+  const result = new Date(date);
+  result.setDate(result.getDate() + days);
+  return result;
+}
+
 function formatScheduleDate(date) {
   return formatDateInput(date);
 }
@@ -1889,7 +1897,12 @@ function saveBoard(event) {
   }
 }
 
+// True while a project is being loaded: notes are created one by one, so an
+// autosave at that point would persist a board without links or properties.
+let isRestoringBoard = false;
+
 function autoSaveCurrentState() {
+  if (isRestoringBoard) return;
   try {
     const boardState = getBoardStateSnapshot();
     localStorage.setItem('whiteboard-autosave', JSON.stringify(boardState));
@@ -2843,8 +2856,7 @@ function loadInitialBoardState() {
         boardState &&
         typeof boardState === 'object' &&
         Array.isArray(boardState.stickyNotes) &&
-        boardState.stickyNotes.length > 0 &&
-        boardState.projectName !== 'New Garden Shed'
+        boardState.stickyNotes.length > 0
       ) {
         applyBoardState(boardState);
         return;
@@ -2862,8 +2874,7 @@ function loadInitialBoardState() {
       if (
         projectToLoad &&
         Array.isArray(projectToLoad.stickyNotes) &&
-        projectToLoad.stickyNotes.length > 0 &&
-        projectToLoad.projectName !== 'New Garden Shed'
+        projectToLoad.stickyNotes.length > 0
       ) {
         applyBoardState(projectToLoad);
         return;
@@ -3015,6 +3026,16 @@ function clearBoardForImport(preserveHistory = false) {
 }
 
 function applyBoardState(boardState, fileName = '', preserveHistory = false) {
+  isRestoringBoard = true;
+  try {
+    restoreBoardState(boardState, fileName, preserveHistory);
+  } finally {
+    isRestoringBoard = false;
+  }
+  autoSaveCurrentState();
+}
+
+function restoreBoardState(boardState, fileName, preserveHistory) {
   if (!boardState || typeof boardState !== 'object') {
     throw new Error(
       'The selected file does not contain a valid whiteboard project.'
@@ -3296,9 +3317,29 @@ function formatThousands(val) {
   return num.toLocaleString('en-US');
 }
 
+// Accepts both "1,234.50" and Norwegian "1 234,50" / "1.234,50" input.
+// A lone comma followed by exactly three digits ("1,234") is a thousands
+// separator, because that is how formatThousands() displays values.
 function parseFormattedNumber(val) {
   if (val === null || val === undefined || val === '') return 0;
-  const cleaned = String(val).replace(/,/g, '').replace(/\s/g, '').trim();
+  let cleaned = String(val).replace(/\s/g, '');
+  const lastComma = cleaned.lastIndexOf(',');
+  const lastDot = cleaned.lastIndexOf('.');
+
+  if (lastComma !== -1 && lastDot !== -1) {
+    // Both present: the last one is the decimal separator
+    cleaned =
+      lastComma > lastDot
+        ? cleaned.replace(/\./g, '').replace(',', '.')
+        : cleaned.replace(/,/g, '');
+  } else if (/^[1-9]\d{0,2}(,\d{3})+$/.test(cleaned)) {
+    cleaned = cleaned.replace(/,/g, '');
+  } else if (/^[1-9]\d{0,2}(\.\d{3}){2,}$/.test(cleaned)) {
+    cleaned = cleaned.replace(/\./g, '');
+  } else {
+    cleaned = cleaned.replace(',', '.');
+  }
+
   const num = parseFloat(cleaned);
   return isNaN(num) ? 0 : Math.max(0, num);
 }
@@ -3555,24 +3596,8 @@ function updateSidebarSwimlanes() {
   if (!container) return;
 
   if (stickyNotes.length === 0) {
-    if (summaryBadges) summaryBadges.innerHTML = '';
-    if (uniqueRolesBar) uniqueRolesBar.innerHTML = '';
-    diagramViewport.innerHTML = `
-      <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 320px; color: var(--text-muted); text-align: center; gap: 10px; width: 100%;">
-        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="opacity: 0.4;">
-          <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-          <line x1="9" y1="3" x2="9" y2="21"></line>
-          <line x1="15" y1="3" x2="15" y2="21"></line>
-        </svg>
-        <div style="font-weight: 600; font-size: 0.95rem; color: var(--text-main);">No tasks found on the board</div>
-        <div style="font-size: 0.8rem; max-width: 420px;">Create sticky notes on the Whiteboard to generate the vertical swimlane flowchart, or load the demo project to view the flowchart immediately.</div>
-        <button type="button" class="btn-load-demo-empty" onclick="loadWeddingProject()" title="Load Wedding Planning project with 18 tasks and swimlanes">
-          💍 Load Wedding Planning Project
-        </button>
-      </div>
-    `;
-    tbody.innerHTML =
-      '<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 24px;">No sticky notes found. <button type="button" class="btn-load-demo-empty" style="margin-left: 10px; padding: 4px 10px; font-size: 0.74rem;" onclick="loadWeddingProject()">Load Wedding Plan</button></td></tr>';
+    container.innerHTML = '';
+    if (countBadge) countBadge.innerText = '0';
     return;
   }
 
@@ -4078,6 +4103,31 @@ function renderSwimlaneView() {
   } else {
     if (diagramContainer) diagramContainer.style.display = 'flex';
     if (tableContainer) tableContainer.style.display = 'none';
+  }
+
+  if (stickyNotes.length === 0) {
+    if (summaryBadges) summaryBadges.innerHTML = '';
+    if (uniqueRolesBar) uniqueRolesBar.innerHTML = '';
+    diagramViewport.style.width = '';
+    diagramViewport.style.height = '';
+    diagramViewport.innerHTML = `
+      <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 320px; color: var(--text-muted); text-align: center; gap: 10px; width: 100%;">
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="opacity: 0.4;">
+          <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+          <line x1="9" y1="3" x2="9" y2="21"></line>
+          <line x1="15" y1="3" x2="15" y2="21"></line>
+        </svg>
+        <div style="font-weight: 600; font-size: 0.95rem; color: var(--text-main);">No tasks found on the board</div>
+        <div style="font-size: 0.8rem; max-width: 420px;">Create sticky notes on the Whiteboard to generate the vertical swimlane flowchart, or load the demo project to view the flowchart immediately.</div>
+        <button type="button" class="btn-load-demo-empty" onclick="loadWeddingProject()" title="Load Wedding Planning project with 18 tasks and swimlanes">
+          💍 Load Wedding Planning Project
+        </button>
+      </div>
+    `;
+    tbody.innerHTML =
+      '<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 24px;">No sticky notes found. <button type="button" class="btn-load-demo-empty" style="margin-left: 10px; padding: 4px 10px; font-size: 0.74rem;" onclick="loadWeddingProject()">Load Wedding Plan</button></td></tr>';
+    updateSidebarSwimlanes();
+    return;
   }
 
   // 1. Sort all sticky notes horizontally by x coordinate (and y as secondary)
@@ -4736,9 +4786,7 @@ function computeGanttSchedule() {
       const note = stickyNotes.find((n) => n.id === noteId);
       es[noteId] = new Date(baseStart);
       const dur = note.duration || 1;
-      ef[noteId] = new Date(
-        baseStart.getTime() + (dur - 1) * 24 * 60 * 60 * 1000
-      );
+      ef[noteId] = addDays(baseStart, dur - 1);
       return;
     }
     stack.add(noteId);
@@ -4757,14 +4805,12 @@ function computeGanttSchedule() {
         }
       });
       if (maxPredecessorEF > 0) {
-        earlyStart = new Date(maxPredecessorEF + 24 * 60 * 60 * 1000);
+        earlyStart = addDays(new Date(maxPredecessorEF), 1);
       }
     }
 
     const durationVal = note.duration || 1;
-    const earlyFinish = new Date(
-      earlyStart.getTime() + (durationVal - 1) * 24 * 60 * 60 * 1000
-    );
+    const earlyFinish = addDays(earlyStart, durationVal - 1);
 
     es[noteId] = earlyStart;
     ef[noteId] = earlyFinish;
@@ -4820,14 +4866,12 @@ function computeGanttSchedule() {
         }
       });
       if (minSuccessorLS !== Infinity) {
-        lateFinish = new Date(minSuccessorLS - 24 * 60 * 60 * 1000);
+        lateFinish = addDays(new Date(minSuccessorLS), -1);
       }
     }
 
     const durationVal = note.duration || 1;
-    const lateStart = new Date(
-      lateFinish.getTime() - (durationVal - 1) * 24 * 60 * 60 * 1000
-    );
+    const lateStart = addDays(lateFinish, -(durationVal - 1));
 
     lf[noteId] = lateFinish;
     ls[noteId] = lateStart;
@@ -5210,7 +5254,7 @@ function renderGanttView() {
   timelineMaxEnd.setHours(23, 59, 59, 999);
 
   // Add a 2-day buffer at the end for visual breathing room
-  timelineMaxEnd = new Date(timelineMaxEnd.getTime() + 2 * oneDayMs);
+  timelineMaxEnd = addDays(timelineMaxEnd, 2);
 
   const totalDays = Math.max(
     1,
@@ -5235,7 +5279,7 @@ function renderGanttView() {
     ];
 
     for (let i = 0; i < totalDays; i++) {
-      const curDate = new Date(timelineMinStart.getTime() + i * oneDayMs);
+      const curDate = addDays(timelineMinStart, i);
       const m = curDate.getMonth();
       const y = curDate.getFullYear();
 
@@ -5268,7 +5312,7 @@ function renderGanttView() {
   if (headerRow) {
     headerRow.style.gridTemplateColumns = `repeat(${totalDays}, 1fr)`;
     for (let i = 0; i < totalDays; i++) {
-      const dayDate = new Date(timelineMinStart.getTime() + i * oneDayMs);
+      const dayDate = addDays(timelineMinStart, i);
       const dayCell = document.createElement('div');
       dayCell.className = 'gantt-day-header-cell';
       dayCell.innerText = `D${i + 1}`;
@@ -5793,8 +5837,7 @@ if (viewGanttBtn) {
 document.getElementById('btn-export-csv-view').addEventListener('click', () => {
   if (computedScheduleData.length === 0) return;
 
-  let csvContent = 'data:text/csv;charset=utf-8,';
-  csvContent +=
+  let csvContent =
     'Task ID;Task Name;Lane/Role;Duration (Days);Planned Hours;Planned Cost;Predecessors;Act Hours;Act Cost;Progress %;Start Date;End Date;Total Float (Days);Critical Path;Schedule Status\r\n';
 
   const statusDate = parseDateInput(ganttStatusDateInput?.value, new Date());
@@ -5821,13 +5864,16 @@ document.getElementById('btn-export-csv-view').addEventListener('click', () => {
     csvContent += row + '\r\n';
   });
 
-  const encodedUri = encodeURI(csvContent);
+  const url = URL.createObjectURL(
+    new Blob([csvContent], { type: 'text/csv;charset=utf-8' })
+  );
   const link = document.createElement('a');
-  link.setAttribute('href', encodedUri);
+  link.setAttribute('href', url);
   link.setAttribute('download', `gantt_project_schedule_${Date.now()}.csv`);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 // Accessibility Announcements Helper
@@ -6550,7 +6596,7 @@ function computeEVMData() {
   const dailyTimeline = [];
 
   for (let i = 0; i < totalDays; i++) {
-    const dayDate = new Date(minStart.getTime() + i * oneDayMs);
+    const dayDate = addDays(minStart, i);
     const dayEndTime = new Date(
       dayDate.getFullYear(),
       dayDate.getMonth(),
@@ -6629,6 +6675,11 @@ function computeEVMData() {
             cumEV += task.ev * fraction;
             cumAC += task.ac * fraction;
           }
+        } else if (dayEndTime >= statusTimeEnd) {
+          // Started ahead of plan: the actual dates are not recorded, so book
+          // the work at the status date to match the KPI totals.
+          cumEV += task.ev;
+          cumAC += task.ac;
         }
       });
     }
