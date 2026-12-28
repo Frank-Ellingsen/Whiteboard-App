@@ -1555,9 +1555,8 @@ function clearEntireCanvas(isUndoRedo = false) {
   organizedLayoutProposal = null;
   computedScheduleData = [];
 
-  // 6. Reset local storage autosave & active project pointer
+  // 6. Reset the active project pointer
   try {
-    localStorage.removeItem('whiteboard-autosave');
     localStorage.removeItem('whiteboard-last-project');
   } catch (e) {
     // Ignore localStorage errors
@@ -1572,6 +1571,9 @@ function clearEntireCanvas(isUndoRedo = false) {
 
   // 9. Switch view back to main canvas board
   switchView('canvas');
+
+  // Persist the empty board so it stays cleared after a reload
+  autoSaveCurrentState();
 
   // 10. Screen reader announcement
   announceA11y('Whiteboard canvas cleared.');
@@ -2855,8 +2857,7 @@ function loadInitialBoardState() {
       if (
         boardState &&
         typeof boardState === 'object' &&
-        Array.isArray(boardState.stickyNotes) &&
-        boardState.stickyNotes.length > 0
+        Array.isArray(boardState.stickyNotes)
       ) {
         applyBoardState(boardState);
         return;
@@ -5820,6 +5821,9 @@ if (ganttStartDateInput)
   ganttStartDateInput.addEventListener('change', refreshGanttSchedule);
 if (ganttStatusDateInput)
   ganttStatusDateInput.addEventListener('change', refreshGanttSchedule);
+[ganttStartDateInput, ganttStatusDateInput].forEach((input) =>
+  input?.addEventListener('change', autoSaveCurrentState)
+);
 
 const viewGanttBtn = document.getElementById('btn-view-gantt');
 if (viewGanttBtn) {

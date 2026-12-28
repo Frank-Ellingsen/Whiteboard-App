@@ -237,3 +237,39 @@ test('8: S-curve ends at the KPI totals', () =>
     assert.ok(Math.abs(r.ev - r.kpiEV) < 0.01, JSON.stringify(r));
     assert.ok(Math.abs(r.ac - r.kpiAC) < 0.01, JSON.stringify(r));
   }));
+
+test('reload keeps start and status date changes', () =>
+  withPage(async (page) => {
+    await page.click('#btn-tab-gantt');
+    await page.fill('#gantt-start-date', '2027-02-01');
+    await page.locator('#gantt-start-date').blur();
+    await page.fill('#gantt-status-date', '2027-03-03');
+    await page.locator('#gantt-status-date').blur();
+    await page.reload();
+    const state = await content(page);
+    assert.equal(state.ganttStartDate, '2027-02-01');
+    assert.equal(state.ganttStatusDate, '2027-03-03');
+  }));
+
+test('reload keeps a board that only has drawings', () =>
+  withPage(async (page) => {
+    await page.click('#btn-clear');
+    await page.click('#tool-rect');
+    await page.mouse.move(400, 300);
+    await page.mouse.down();
+    await page.mouse.move(600, 400);
+    await page.mouse.up();
+    const original = await content(page);
+    assert.equal(original.strokes.length, 1);
+    await page.reload();
+    assert.deepEqual(await content(page), original);
+  }));
+
+test('reload keeps a cleared board empty', () =>
+  withPage(async (page) => {
+    await page.click('#btn-clear');
+    await page.reload();
+    const state = await content(page);
+    assert.equal(state.stickyNotes.length, 0);
+    assert.equal(state.projectName, 'Untitled Project');
+  }));
